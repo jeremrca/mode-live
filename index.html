@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Mode live">
+<meta name="theme-color" content="#111114">
+<title>Mode live</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100dvh; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 22px; padding: 24px;
+    font-family: -apple-system, system-ui, "Segoe UI", Roboto, sans-serif;
+    background: #111114; color: #f2f2f5; text-align: center;
+  }
+  h1 { font-size: 22px; margin: 0; font-weight: 650; }
+  .card { width: 100%; max-width: 380px; display: flex; flex-direction: column; gap: 14px; }
+  .state { padding: 18px; border-radius: 18px; background: #1c1c22; font-size: 17px; line-height: 1.45; }
+  .state b { font-size: 20px; display: block; margin-bottom: 4px; }
+  .live b { color: #ff5a5f; }
+  .off b { color: #43d17a; }
+  .small { font-size: 14px; color: #a4a4ad; }
+  button {
+    width: 100%; border: 0; border-radius: 18px; padding: 22px 16px; font-size: 20px; font-weight: 700;
+    color: #fff; cursor: pointer; -webkit-tap-highlight-color: transparent;
+  }
+  button:disabled { opacity: .45; }
+  .start { background: #e5484d; }
+  .stop { background: #2fa565; }
+  .neutral { background: #2c2c35; font-size: 17px; padding: 16px; }
+  input {
+    width: 100%; padding: 18px; border-radius: 16px; border: 1px solid #33333d; background: #1c1c22;
+    color: #fff; font-size: 24px; text-align: center; letter-spacing: 6px;
+  }
+  .err { color: #ff8589; min-height: 20px; font-size: 15px; }
+  .hidden { display: none; }
+  .link { background: none; color: #a4a4ad; font-size: 14px; font-weight: 400; padding: 8px; text-decoration: underline; }
+</style>
+</head>
+<body>
+  <h1>🎥 Mode live TikTok</h1>
+
+  <div class="card" id="login">
+    <div class="small">Entre ton code</div>
+    <input id="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="12">
+    <button class="neutral" id="go">Valider</button>
+    <div class="err" id="loginErr"></div>
+  </div>
+
+  <div class="card hidden" id="panel">
+    <div class="state" id="state">Chargement…</div>
+    <button class="start" id="startBtn">🔴 Je lance mon live</button>
+    <button class="stop" id="stopBtn">🟢 J'ai fini mon live</button>
+    <div class="err" id="err"></div>
+    <button class="link" id="refresh">Actualiser</button>
+    <button class="link" id="logout">Changer de code</button>
+  </div>
+
+<script>
+  const API = "https://cflxwuiekkoegubjbiow.supabase.co/functions/v1/live-switch";
+  const $ = (id) => document.getElementById(id);
+  let pin = localStorage.getItem("livePin") || "";
+
+  async function call(action) {
+    const r = await fetch(API, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action, pin }),
+    });
+    const data = await r.json().catch(() => ({ error: "Problème de connexion" }));
+    if (!r.ok) throw Object.assign(new Error(data.error || "Erreur"), { status: r.status });
+    return data;
+  }
+
+  const hhmm = (iso) => new Date(iso).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+
+  function show(s) {
+    const box = $("state");
+    if (s.live) {
+      box.className = "state live";
+      box.innerHTML = `<b>🔴 Tu es en live</b>L'IA est coupée.<br>` +
+        `<span class="small">Si tu oublies d'appuyer, elle se relance toute seule à ${hhmm(s.autoEndAt)}.</span>`;
+    } else {
+      box.className = "state off";
+      box.innerHTML = `<b>Pas de live en cours</b>` +
+        (s.aiEnabled ? "L'IA répond normalement." : "<span class='small'>L'IA est éteinte en ce moment (réglage de l'agence).</span>");
+    }
+    $("startBtn").disabled = s.live;
+    $("stopBtn").disabled = !s.live;
+  }
+
+  async function run(action) {
+    $("err").textContent = "";
+    for (const b of document.querySelectorAll("#panel button")) b.disabled = true;
+    try {
+      show(await call(action));
+    } catch (e) {
+      if (e.status === 401) return logout("Code incorrect");
+      $("err").textContent = e.message;
+      $("refresh").disabled = false;
+    } finally {
+      $("refresh").disabled = false;
+      $("logout").disabled = false;
+    }
+  }
+
+  function logout(msg) {
+    localStorage.removeItem("livePin");
+    pin = "";
+    $("panel").classList.add("hidden");
+    $("login").classList.remove("hidden");
+    $("loginErr").textContent = msg || "";
+  }
+
+  async function login() {
+    pin = $("pin").value.trim();
+    $("loginErr").textContent = "";
+    try {
+      const s = await call("status");
+      localStorage.setItem("livePin", pin);
+      $("login").classList.add("hidden");
+      $("panel").classList.remove("hidden");
+      show(s);
+    } catch (e) {
+      $("loginErr").textContent = e.message;
+    }
+  }
+
+  $("go").onclick = login;
+  $("pin").onkeydown = (e) => { if (e.key === "Enter") login(); };
+  $("startBtn").onclick = () => run("start");
+  $("stopBtn").onclick = () => run("stop");
+  $("refresh").onclick = () => run("status");
+  $("logout").onclick = () => logout();
+
+  if (pin) {
+    $("login").classList.add("hidden");
+    $("panel").classList.remove("hidden");
+    run("status");
+  }
+</script>
+</body>
+</html>
